@@ -1,8 +1,40 @@
 # War Thunder Wayland HUD
 
+**A scriptable, click-through telemetry overlay for War Thunder on Linux.**
+
+[![Rust](https://img.shields.io/badge/Rust-000000?style=flat-square&logo=rust&logoColor=white)](https://www.rust-lang.org/) [![Wayland](https://img.shields.io/badge/Wayland-Linux-555555?style=flat-square)](https://wayland.freedesktop.org/) [![Latest release](https://img.shields.io/github/v/release/Sanceilaks/wt_overlay_linux?style=flat-square)](https://github.com/Sanceilaks/wt_overlay_linux/releases/latest) [![Rust CI](https://img.shields.io/github/actions/workflow/status/Sanceilaks/wt_overlay_linux/rust.yml?branch=master&style=flat-square)](https://github.com/Sanceilaks/wt_overlay_linux/actions/workflows/rust.yml) [![License: WTFPL](https://img.shields.io/github/license/Sanceilaks/wt_overlay_linux?style=flat-square)](https://github.com/Sanceilaks/wt_overlay_linux/blob/master/LICENSE) [![Made in Russia](https://raw.githubusercontent.com/Sanceilaks/made-in-russia-badge/main/badges/signal.svg)](https://github.com/Sanceilaks/made-in-russia-badge)
+
+[Download](#download) · [Build from source](#build-and-run) · [Scripting API](SCRIPTING.md) · [Screenshot](#screenshot)
+
 A small external, click-through text HUD for War Thunder. It reads only the local
 `127.0.0.1:8111` telemetry API and creates a transparent `wlr-layer-shell`
 overlay on one explicitly selected Wayland output.
+
+## Highlights
+
+- Transparent, click-through Wayland HUD on a selected monitor.
+- Reads the game's local telemetry API without injecting into the game.
+- Hot-reloadable Steel scripts for custom metrics, visibility and warnings.
+- Configurable text layout, colors, sizes, shadows and blinking.
+- Named telemetry history for custom time-based calculations.
+- Standalone telemetry mock for testing without launching War Thunder.
+
+## Download
+
+Get the Linux x86_64 archive and its SHA-256 checksum from the [latest release](https://github.com/Sanceilaks/wt_overlay_linux/releases/latest). Unpack both files into the same directory, then:
+
+```bash
+sha256sum -c wt-overlay-linux-x86_64-unknown-linux-gnu.tar.gz.sha256
+tar -xzf wt-overlay-linux-x86_64-unknown-linux-gnu.tar.gz
+cd wt-overlay-linux
+cp config.example.toml config.toml
+cp hud.example.scm hud.scm
+wayland-info
+$EDITOR config.toml
+./wt-overlay-linux config.toml
+```
+
+Set the correct Wayland output name in the config before launching. The compositor requirements below apply to the release binary too.
 
 ## Requirements
 
@@ -14,7 +46,7 @@ overlay on one explicitly selected Wayland output.
 ## Build and run
 
 ```bash
-cargo build --release
+cargo build --locked --release
 cp config.example.toml config.toml
 cp hud.example.scm hud.scm
 wayland-info                 # find names such as DP-1 or HDMI-A-1
@@ -82,5 +114,19 @@ discontinuous. A series retained under the same name survives script reloads;
 newly declared series start empty and warm up normally. `hud.example.scm`
 demonstrates a two-second IAS-loss warning implemented entirely in Steel.
 
+## Development
+
+On Debian/Ubuntu, the CI build installs `pkg-config` and `libwayland-dev`. Use the equivalent packages on other distributions.
+
+```bash
+cargo fmt --all -- --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked --all-targets
+```
+
 ## Screenshot
 <img width="1420" height="1145" alt="image" src="https://github.com/user-attachments/assets/4594740f-8089-44ee-be57-ac49feef7d0e" />
+
+## License
+
+[WTFPL](LICENSE). Embedded Noto Sans fonts have their [own license](assets/fonts/LICENSE-Noto.txt).
