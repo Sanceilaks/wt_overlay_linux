@@ -1,4 +1,6 @@
-# War Thunder Wayland HUD
+<p align="center">
+  <img src="docs/logo.svg" width="620" alt="War Thunder HUD">
+</p>
 
 **A scriptable, click-through telemetry overlay for War Thunder on Linux.**
 
