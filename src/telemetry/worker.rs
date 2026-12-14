@@ -517,7 +517,7 @@ mod tests {
         let snapshot = crate::telemetry::parse_and_normalize(
             1,
             now,
-            r#"{"valid":true,"IAS, km/h":100}"#,
+            r#"{"valid":false}"#,
             r#"{"valid":false}"#,
         )
         .unwrap();
@@ -525,11 +525,30 @@ mod tests {
         let (_, succeeded, diagnostic) = state.classify(Ok(snapshot), now, &config);
         assert!(!succeeded);
         let diagnostic = diagnostic.expect("invalid telemetry must explain itself");
-        assert!(diagnostic.contains("/state valid=true"), "{diagnostic}");
+        assert!(diagnostic.contains("/state valid=false"), "{diagnostic}");
         assert!(
             diagnostic.contains("/indicators valid=false"),
             "{diagnostic}"
         );
+    }
+
+    #[test]
+    fn partial_battle_telemetry_is_treated_as_success() {
+        let now = Instant::now();
+        let config = WorkerConfig::default();
+        let mut state = WorkerState::new(config.poll_interval, config.repeated_error_log_interval);
+        let partial = crate::telemetry::parse_and_normalize(
+            2,
+            now,
+            r#"{"valid":true,"IAS, km/h":100}"#,
+            r#"{"valid":false}"#,
+        )
+        .unwrap();
+        let (snapshot, succeeded, diagnostic) = state.classify(Ok(partial), now, &config);
+        assert!(succeeded);
+        assert_eq!(snapshot.status, TelemetryStatus::Active);
+        assert_eq!(snapshot.ias_kmh, Some(100.0));
+        assert!(diagnostic.is_none());
     }
 
     #[test]

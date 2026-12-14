@@ -103,7 +103,9 @@ pub fn parse_and_normalize_with_map_info(
 }
 
 pub fn normalize(revision: u64, received_at: Instant, raw: RawTelemetry) -> TelemetrySnapshot {
-    if endpoint_is_invalid(&raw.state) || endpoint_is_invalid(&raw.indicators) {
+    // Either battle endpoint is enough. War Thunder often leaves /indicators at
+    // valid=false in flight while /state still has the numbers the HUD needs.
+    if endpoint_is_invalid(&raw.state) && endpoint_is_invalid(&raw.indicators) {
         return TelemetrySnapshot::with_status(
             revision,
             received_at,
@@ -184,6 +186,7 @@ fn lookup_number(raw: &RawTelemetry, aliases: &[&str]) -> Option<f64> {
     aliases.iter().find_map(|key| {
         [&raw.state, &raw.indicators]
             .into_iter()
+            .filter(|values| !endpoint_is_invalid(values))
             .filter_map(|values| values.get(*key))
             .find_map(|value| value.as_f64().filter(|number| number.is_finite()))
     })
@@ -241,11 +244,37 @@ mod tests {
     }
 
     #[test]
-    fn false_valid_on_either_endpoint_is_invalid() {
+    fn false_valid_on_one_endpoint_uses_the_other() {
+        let from_state = parse_and_normalize(
+            1,
+            Instant::now(),
+            r#"{"valid":true,"IAS, km/h":100,"AoA, deg":4.5}"#,
+            r#"{"valid":false}"#,
+        )
+        .unwrap();
+        assert_eq!(from_state.status, TelemetryStatus::Active);
+        assert_eq!(from_state.ias_kmh, Some(100.0));
+        assert_eq!(from_state.aoa_deg, Some(4.5));
+
+        let from_indicators = parse_and_normalize(
+            1,
+            Instant::now(),
+            r#"{"valid":false,"IAS, km/h":999}"#,
+            r#"{"valid":true,"AoA, deg":6.0,"type":"P-51D-30"}"#,
+        )
+        .unwrap();
+        assert_eq!(from_indicators.status, TelemetryStatus::Active);
+        assert_eq!(from_indicators.aoa_deg, Some(6.0));
+        assert_eq!(from_indicators.ias_kmh, None);
+        assert_eq!(from_indicators.raw.indicators["type"], "P-51D-30");
+    }
+
+    #[test]
+    fn false_valid_on_both_endpoints_is_invalid() {
         let snapshot = parse_and_normalize(
             1,
             Instant::now(),
-            r#"{"valid":true,"IAS, km/h":100}"#,
+            r#"{"valid":false}"#,
             r#"{"valid":false}"#,
         )
         .unwrap();
@@ -253,9 +282,8 @@ mod tests {
         assert_eq!(snapshot.status, TelemetryStatus::Invalid);
         assert_eq!(snapshot.ias_kmh, None);
         let reason = invalid_battle_telemetry_reason(&snapshot.raw);
-        assert!(reason.contains("/state valid=true"));
-        assert!(reason.contains("/indicators valid=false"));
-        assert!(reason.contains("1 key: valid"));
+        assert!(reason.contains("/state valid=false"), "{reason}");
+        assert!(reason.contains("/indicators valid=false"), "{reason}");
     }
 
     #[test]
@@ -332,11 +360,9 @@ mod tests {
             include_str!("../../tests/fixtures/telemetry/missing-fields-indicators.json"),
         )
         .unwrap();
-        assert_eq!(snapshot.status, TelemetryStatus::Invalid);
+        assert_eq!(snapshot.status, TelemetryStatus::Active);
         assert_eq!(snapshot.ias_kmh, None);
-        let reason = invalid_battle_telemetry_reason(&snapshot.raw);
-        assert!(reason.contains("/state valid=false"), "{reason}");
-        assert!(reason.contains("/indicators valid=true"), "{reason}");
+        assert_eq!(snapshot.raw.indicators["type"], "unknown");
     }
 
     #[test]
