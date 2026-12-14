@@ -4,11 +4,16 @@ use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use tracing::{debug, info, warn};
+use tracing::{debug, info, trace, warn};
 
 use super::client::{ClientError, TelemetryClient, UreqTelemetryClient};
 use super::model::{RawTelemetry, TelemetrySnapshot, TelemetryStatus};
-use super::normalize::{ParseError, parse_and_normalize_with_map_info};
+use super::normalize::{
+    Endpoint, ParseError, describe_endpoint_payload, invalid_battle_telemetry_reason,
+    parse_and_normalize_with_map_info,
+};
+
+const MAX_LOGGED_BODY_BYTES: usize = 4096;
 
 pub trait TelemetryPublisher: Send + Sync + 'static {
     fn publish(&self, snapshot: Arc<TelemetrySnapshot>);
@@ -168,7 +173,13 @@ fn run<C, P>(
         let result = poll(&client, state.next_revision());
         let now = Instant::now();
         let (snapshot, succeeded, diagnostic) = state.classify(result, now, &config);
-        state.log_transition(snapshot.status, diagnostic.as_deref(), now);
+        trace!(
+            revision = snapshot.revision,
+            status = ?snapshot.status,
+            succeeded,
+            "telemetry poll cycle"
+        );
+        state.log_transition(&snapshot, diagnostic.as_deref(), now);
         publisher.publish(Arc::new(snapshot));
 
         let delay = if succeeded {
@@ -186,13 +197,56 @@ fn run<C, P>(
 }
 
 fn poll(client: &impl TelemetryClient, revision: u64) -> Result<TelemetrySnapshot, PollError> {
-    let state = client.get("/state").map_err(PollError::Connection)?;
-    let indicators = client.get("/indicators").map_err(PollError::Connection)?;
-    let map_info = client
-        .get("/map_info.json")
-        .map_err(PollError::Connection)?;
-    parse_and_normalize_with_map_info(revision, Instant::now(), &state, &indicators, &map_info)
-        .map_err(PollError::Parse)
+    let state = fetch(client, Endpoint::State.path())?;
+    let indicators = fetch(client, Endpoint::Indicators.path())?;
+    let map_info = fetch(client, Endpoint::MapInfo.path())?;
+    let snapshot =
+        parse_and_normalize_with_map_info(revision, Instant::now(), &state, &indicators, &map_info)
+            .inspect_err(|error| {
+                debug!(
+                    %error,
+                    state = %body_for_log(&state),
+                    state_bytes = state.len(),
+                    state_truncated = state.len() > MAX_LOGGED_BODY_BYTES,
+                    indicators = %body_for_log(&indicators),
+                    indicators_bytes = indicators.len(),
+                    indicators_truncated = indicators.len() > MAX_LOGGED_BODY_BYTES,
+                    map_info = %body_for_log(&map_info),
+                    map_info_bytes = map_info.len(),
+                    map_info_truncated = map_info.len() > MAX_LOGGED_BODY_BYTES,
+                    "telemetry parse failed; endpoint bodies"
+                );
+            })
+            .map_err(PollError::Parse)?;
+    trace!(
+        revision,
+        status = ?snapshot.status,
+        state_bytes = state.len(),
+        indicators_bytes = indicators.len(),
+        map_info_bytes = map_info.len(),
+        map_info = %body_for_log(&map_info),
+        "parsed telemetry endpoints"
+    );
+    Ok(snapshot)
+}
+
+fn fetch(client: &impl TelemetryClient, path: &'static str) -> Result<String, PollError> {
+    match client.get(path) {
+        Ok(body) => {
+            trace!(path, bytes = body.len(), "fetched telemetry endpoint");
+            Ok(body)
+        }
+        Err(error) => {
+            debug!(path, %error, "telemetry endpoint request failed");
+            Err(PollError::Connection(ClientError::new(format!(
+                "{path}: {error}"
+            ))))
+        }
+    }
+}
+
+fn body_for_log(body: &str) -> &str {
+    &body[..body.floor_char_boundary(MAX_LOGGED_BODY_BYTES)]
 }
 
 #[derive(Debug)]
@@ -245,14 +299,11 @@ impl WorkerState {
                 (snapshot, true, None)
             }
             Ok(mut snapshot) => {
+                let diagnostic = invalid_battle_telemetry_reason(&snapshot.raw);
                 if self.is_stale(now, config.stale_after) {
                     snapshot.status = TelemetryStatus::Stale;
                 }
-                (
-                    snapshot,
-                    false,
-                    Some("battle telemetry is invalid".to_owned()),
-                )
+                (snapshot, false, Some(diagnostic))
             }
             Err(error) => {
                 let (base_status, diagnostic) = match error {
@@ -289,28 +340,77 @@ impl WorkerState {
             .is_some_and(|last| now.saturating_duration_since(last) >= threshold)
     }
 
-    fn log_transition(&mut self, status: TelemetryStatus, diagnostic: Option<&str>, now: Instant) {
-        if self.previous_status != Some(status) {
-            info!(?status, "telemetry status changed");
+    fn log_transition(
+        &mut self,
+        snapshot: &TelemetrySnapshot,
+        diagnostic: Option<&str>,
+        now: Instant,
+    ) {
+        let status = snapshot.status;
+        let status_changed = self.previous_status != Some(status);
+        if status_changed {
+            match diagnostic {
+                Some(reason) => info!(?status, reason, "telemetry status changed"),
+                None => info!(?status, "telemetry status changed"),
+            }
             self.previous_status = Some(status);
         }
 
-        let Some(diagnostic) = diagnostic else {
-            self.last_diagnostic = None;
-            return;
-        };
-        let should_log = match &self.last_diagnostic {
-            Some((previous, logged_at)) => {
-                previous != diagnostic
-                    || now.saturating_duration_since(*logged_at) >= self.repeated_error_log_interval
+        let mut dumped_debug = false;
+        if let Some(diagnostic) = diagnostic {
+            let should_log = match &self.last_diagnostic {
+                Some((previous, logged_at)) => {
+                    previous != diagnostic
+                        || now.saturating_duration_since(*logged_at)
+                            >= self.repeated_error_log_interval
+                }
+                None => true,
+            };
+            if should_log {
+                warn!("{diagnostic}");
+                log_snapshot_debug(snapshot, Some(diagnostic));
+                dumped_debug = true;
+                self.last_diagnostic = Some((diagnostic.to_owned(), now));
             }
-            None => true,
-        };
-        if should_log {
-            warn!("{diagnostic}");
-            self.last_diagnostic = Some((diagnostic.to_owned(), now));
+        } else {
+            self.last_diagnostic = None;
+        }
+
+        if status_changed && !dumped_debug {
+            log_snapshot_debug(snapshot, diagnostic);
         }
     }
+}
+
+fn log_snapshot_debug(snapshot: &TelemetrySnapshot, diagnostic: Option<&str>) {
+    if !tracing::enabled!(tracing::Level::DEBUG) {
+        return;
+    }
+
+    debug!(
+        revision = snapshot.revision,
+        status = ?snapshot.status,
+        reason = diagnostic.unwrap_or("ok"),
+        ias_kmh = ?snapshot.ias_kmh,
+        tas_kmh = ?snapshot.tas_kmh,
+        aoa_deg = ?snapshot.aoa_deg,
+        overload_g = ?snapshot.overload_g,
+        altitude_m = ?snapshot.altitude_m,
+        vertical_speed_ms = ?snapshot.vertical_speed_ms,
+        state = %describe_endpoint_payload(Endpoint::State, &snapshot.raw.state),
+        indicators = %describe_endpoint_payload(Endpoint::Indicators, &snapshot.raw.indicators),
+        "telemetry snapshot"
+    );
+
+    if snapshot.raw.state.is_empty() && snapshot.raw.indicators.is_empty() {
+        return;
+    }
+
+    debug!(
+        state_json = %serde_json::Value::Object(snapshot.raw.state.clone()),
+        indicators_json = %serde_json::Value::Object(snapshot.raw.indicators.clone()),
+        "telemetry endpoint payloads"
+    );
 }
 
 #[derive(Clone, Debug)]
@@ -374,6 +474,62 @@ mod tests {
         assert_eq!(snapshot.revision, 9);
         assert_eq!(snapshot.ias_kmh, Some(101.0));
         assert_eq!(snapshot.aoa_deg, Some(2.5));
+    }
+
+    #[test]
+    fn poll_connection_error_names_the_failing_path() {
+        let client = FakeClient {
+            responses: Mutex::new(VecDeque::from([Err(ClientError::new("offline"))])),
+        };
+        match poll(&client, 1) {
+            Err(PollError::Connection(error)) => {
+                let message = error.to_string();
+                assert!(message.contains("/state"), "{message}");
+                assert!(message.contains("offline"), "{message}");
+            }
+            other => panic!("expected connection error, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn poll_parse_error_names_the_failing_endpoint() {
+        let client = FakeClient {
+            responses: Mutex::new(VecDeque::from([
+                Ok("{".to_owned()),
+                Ok("{}".to_owned()),
+                Ok("{}".to_owned()),
+            ])),
+        };
+        match poll(&client, 1) {
+            Err(PollError::Parse(error)) => {
+                let message = error.to_string();
+                assert!(message.contains("/state"), "{message}");
+            }
+            other => panic!("expected parse error, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn invalid_snapshot_diagnostic_names_endpoints_and_valid_flags() {
+        let now = Instant::now();
+        let config = WorkerConfig::default();
+        let mut state = WorkerState::new(config.poll_interval, config.repeated_error_log_interval);
+        let snapshot = crate::telemetry::parse_and_normalize(
+            1,
+            now,
+            r#"{"valid":true,"IAS, km/h":100}"#,
+            r#"{"valid":false}"#,
+        )
+        .unwrap();
+
+        let (_, succeeded, diagnostic) = state.classify(Ok(snapshot), now, &config);
+        assert!(!succeeded);
+        let diagnostic = diagnostic.expect("invalid telemetry must explain itself");
+        assert!(diagnostic.contains("/state valid=true"), "{diagnostic}");
+        assert!(
+            diagnostic.contains("/indicators valid=false"),
+            "{diagnostic}"
+        );
     }
 
     #[test]

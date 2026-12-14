@@ -5,11 +5,29 @@ use serde_json::{Map, Value};
 
 use super::model::{RawTelemetry, TelemetrySnapshot, TelemetryStatus};
 
+const KEY_PREVIEW_LIMIT: usize = 16;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Endpoint {
     State,
     Indicators,
     MapInfo,
+}
+
+impl Endpoint {
+    pub fn path(self) -> &'static str {
+        match self {
+            Self::State => "/state",
+            Self::Indicators => "/indicators",
+            Self::MapInfo => "/map_info.json",
+        }
+    }
+}
+
+impl fmt::Display for Endpoint {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.path())
+    }
 }
 
 #[derive(Debug)]
@@ -27,10 +45,10 @@ impl fmt::Display for ParseError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Json { endpoint, source } => {
-                write!(formatter, "invalid {endpoint:?} JSON: {source}")
+                write!(formatter, "invalid {endpoint} JSON: {source}")
             }
             Self::NotAnObject { endpoint } => {
-                write!(formatter, "{endpoint:?} response is not a JSON object")
+                write!(formatter, "{endpoint} response is not a JSON object")
             }
         }
     }
@@ -112,6 +130,56 @@ fn endpoint_is_invalid(values: &Map<String, Value>) -> bool {
     matches!(values.get("valid"), Some(Value::Bool(false)))
 }
 
+pub(crate) fn invalid_battle_telemetry_reason(raw: &RawTelemetry) -> String {
+    format!(
+        "battle telemetry is invalid ({})",
+        describe_raw_telemetry(raw)
+    )
+}
+
+pub(crate) fn describe_raw_telemetry(raw: &RawTelemetry) -> String {
+    format!(
+        "{}; {}",
+        describe_endpoint_payload(Endpoint::State, &raw.state),
+        describe_endpoint_payload(Endpoint::Indicators, &raw.indicators)
+    )
+}
+
+pub(crate) fn describe_endpoint_payload(endpoint: Endpoint, values: &Map<String, Value>) -> String {
+    format!(
+        "{endpoint} {}, {}",
+        describe_valid_field(values),
+        describe_keys(values)
+    )
+}
+
+fn describe_valid_field(values: &Map<String, Value>) -> String {
+    match values.get("valid") {
+        None => "valid field missing".to_owned(),
+        Some(Value::Bool(true)) => "valid=true".to_owned(),
+        Some(Value::Bool(false)) => "valid=false".to_owned(),
+        Some(value) => format!("valid={value} (not a boolean)"),
+    }
+}
+
+fn describe_keys(values: &Map<String, Value>) -> String {
+    if values.is_empty() {
+        return "0 keys".to_owned();
+    }
+
+    let mut keys: Vec<&str> = values.keys().map(String::as_str).collect();
+    keys.sort_unstable();
+    let shown = keys.len().min(KEY_PREVIEW_LIMIT);
+    let preview = keys[..shown].join(", ");
+    if keys.len() > KEY_PREVIEW_LIMIT {
+        format!("{} keys: {preview}, ...", keys.len())
+    } else if keys.len() == 1 {
+        format!("1 key: {preview}")
+    } else {
+        format!("{} keys: {preview}", keys.len())
+    }
+}
+
 fn lookup_number(raw: &RawTelemetry, aliases: &[&str]) -> Option<f64> {
     aliases.iter().find_map(|key| {
         [&raw.state, &raw.indicators]
@@ -184,6 +252,25 @@ mod tests {
 
         assert_eq!(snapshot.status, TelemetryStatus::Invalid);
         assert_eq!(snapshot.ias_kmh, None);
+        let reason = invalid_battle_telemetry_reason(&snapshot.raw);
+        assert!(reason.contains("/state valid=true"));
+        assert!(reason.contains("/indicators valid=false"));
+        assert!(reason.contains("1 key: valid"));
+    }
+
+    #[test]
+    fn invalid_reason_describes_missing_and_non_boolean_valid_fields() {
+        let missing = describe_endpoint_payload(Endpoint::State, &Map::new());
+        assert!(missing.contains("/state"));
+        assert!(missing.contains("valid field missing"));
+        assert!(missing.contains("0 keys"));
+
+        let mut not_boolean = Map::new();
+        not_boolean.insert("valid".to_owned(), Value::String("nope".into()));
+        not_boolean.insert("IAS, km/h".to_owned(), Value::from(10));
+        let described = describe_endpoint_payload(Endpoint::State, &not_boolean);
+        assert!(described.contains(r#"valid="nope" (not a boolean)"#));
+        assert!(described.contains("IAS, km/h"));
     }
 
     #[test]
@@ -247,5 +334,24 @@ mod tests {
         .unwrap();
         assert_eq!(snapshot.status, TelemetryStatus::Invalid);
         assert_eq!(snapshot.ias_kmh, None);
+        let reason = invalid_battle_telemetry_reason(&snapshot.raw);
+        assert!(reason.contains("/state valid=false"), "{reason}");
+        assert!(reason.contains("/indicators valid=true"), "{reason}");
+    }
+
+    #[test]
+    fn parse_error_display_names_the_http_path() {
+        let error = parse_endpoint(Endpoint::State, "{").unwrap_err();
+        assert!(error.to_string().starts_with("invalid /state JSON:"));
+        let error = parse_endpoint(Endpoint::Indicators, "[]").unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "/indicators response is not a JSON object"
+        );
+        let error = parse_endpoint(Endpoint::MapInfo, "1").unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "/map_info.json response is not a JSON object"
+        );
     }
 }

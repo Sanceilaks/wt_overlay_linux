@@ -13,8 +13,13 @@ pub mod telemetry;
 fn main() {
     tracing_subscriber::fmt()
         .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "wt_overlay_linux=info".into()),
+            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
+                if cfg!(debug_assertions) {
+                    "wt_overlay_linux=debug".into()
+                } else {
+                    "wt_overlay_linux=info".into()
+                }
+            }),
         )
         .init();
     let cli = args::parse_args();
