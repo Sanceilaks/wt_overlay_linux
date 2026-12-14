@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/logo.svg" width="481" alt="War Thunder HUD">
+  <img src="docs/logo-centered.svg" width="481" alt="War Thunder HUD">
 </p>
 
 <p align="center">
