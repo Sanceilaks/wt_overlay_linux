@@ -21,7 +21,7 @@ overlay on one explicitly selected Wayland output.
 
 ## Download
 
-Get the Linux x86_64 archive and its SHA-256 checksum from the [latest release](https://github.com/Sanceilaks/wt_overlay_linux/releases/latest). Unpack both files into the same directory, then:
+Get the Linux x86_64 archive and its SHA-256 checksum from the [latest release](https://github.com/Sanceilaks/wt_overlay_linux/releases/latest). Download both files into the same directory, then:
 
 ```bash
 sha256sum -c wt-overlay-linux-x86_64-unknown-linux-gnu.tar.gz.sha256
