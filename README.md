@@ -1,12 +1,26 @@
 <p align="center">
-  <img src="docs/logo.svg" width="620" alt="War Thunder HUD">
+  <img src="docs/logo.svg" width="481" alt="War Thunder HUD">
 </p>
 
-**A scriptable, click-through telemetry overlay for War Thunder on Linux.**
+<p align="center">
+  <strong>A scriptable, click-through telemetry overlay for War Thunder on Linux.</strong>
+</p>
 
-[![Rust](https://img.shields.io/badge/Rust-000000?style=flat-square&logo=rust&logoColor=white)](https://www.rust-lang.org/) [![Wayland](https://img.shields.io/badge/Wayland-Linux-555555?style=flat-square)](https://wayland.freedesktop.org/) [![Latest release](https://img.shields.io/github/v/release/Sanceilaks/wt_overlay_linux?style=flat-square)](https://github.com/Sanceilaks/wt_overlay_linux/releases/latest) [![Rust CI](https://img.shields.io/github/actions/workflow/status/Sanceilaks/wt_overlay_linux/rust.yml?branch=master&style=flat-square)](https://github.com/Sanceilaks/wt_overlay_linux/actions/workflows/rust.yml) [![License: WTFPL](https://img.shields.io/github/license/Sanceilaks/wt_overlay_linux?style=flat-square)](https://github.com/Sanceilaks/wt_overlay_linux/blob/master/LICENSE) [![Made in Russia](https://raw.githubusercontent.com/Sanceilaks/made-in-russia-badge/main/badges/signal.svg)](https://github.com/Sanceilaks/made-in-russia-badge)
+<p align="center">
+  <a href="https://www.rust-lang.org/"><img src="https://img.shields.io/badge/Rust-000000?style=flat-square&amp;logo=rust&amp;logoColor=white" alt="Rust" height="20"></a>
+  <a href="https://wayland.freedesktop.org/"><img src="https://img.shields.io/badge/Wayland-Linux-555555?style=flat-square" alt="Wayland" height="20"></a>
+  <a href="https://github.com/Sanceilaks/wt_overlay_linux/releases/latest"><img src="https://img.shields.io/github/v/release/Sanceilaks/wt_overlay_linux?style=flat-square" alt="Latest release" height="20"></a>
+  <a href="https://github.com/Sanceilaks/wt_overlay_linux/actions/workflows/rust.yml"><img src="https://img.shields.io/github/actions/workflow/status/Sanceilaks/wt_overlay_linux/rust.yml?branch=master&amp;style=flat-square" alt="Rust CI" height="20"></a>
+  <a href="https://github.com/Sanceilaks/wt_overlay_linux/blob/master/LICENSE"><img src="https://img.shields.io/github/license/Sanceilaks/wt_overlay_linux?style=flat-square" alt="License: WTFPL" height="20"></a>
+  <a href="https://github.com/Sanceilaks/made-in-russia-badge"><img src="https://raw.githubusercontent.com/Sanceilaks/made-in-russia-badge/main/badges/signal.svg" alt="Made in Russia" height="20"></a>
+</p>
 
-[Download](#download) · [Build from source](#build-and-run) · [Scripting API](SCRIPTING.md) · [Screenshot](#screenshot)
+<p align="center">
+  <a href="#download">Download</a> ·
+  <a href="#build-and-run">Build from source</a> ·
+  <a href="SCRIPTING.md">Scripting API</a> ·
+  <a href="#screenshot">Screenshot</a>
+</p>
 
 A small external, click-through text HUD for War Thunder. It reads only the local
 `127.0.0.1:8111` telemetry API and creates a transparent `wlr-layer-shell`
